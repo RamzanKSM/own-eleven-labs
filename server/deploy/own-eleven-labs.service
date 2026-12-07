@@ -1,0 +1,18 @@
+# systemd user unit: ~/.config/systemd/user/own-eleven-labs.service (see server/README.md)
+[Unit]
+Description=Own Eleven Labs voice studio
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/own-eleven-labs/app/server
+EnvironmentFile=%h/.config/own-eleven-labs/env
+ExecStart=%h/.local/share/own-eleven-labs/venv/bin/uvicorn studio.app:app_factory --factory --host 127.0.0.1 --port 8795 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header --timeout-keep-alive 30
+Restart=always
+RestartSec=3
+MemoryMax=700M
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

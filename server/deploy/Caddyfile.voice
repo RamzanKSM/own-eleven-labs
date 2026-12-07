@@ -1,0 +1,12 @@
+# Append to the VPS Caddyfile (root). Same pattern as course.rmzn.net.
+http://voice.rmzn.net {
+    bind 0.0.0.0
+    redir https://{host}{uri} permanent
+}
+
+https://voice.rmzn.net {
+    request_body {
+        max_size 64MB
+    }
+    reverse_proxy 127.0.0.1:8795
+}

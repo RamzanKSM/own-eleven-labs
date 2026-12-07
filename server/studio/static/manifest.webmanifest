@@ -1,0 +1,10 @@
+{
+  "name": "Студия озвучки",
+  "short_name": "Студия",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#17111f",
+  "theme_color": "#17111f",
+  "lang": "ru",
+  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+}
