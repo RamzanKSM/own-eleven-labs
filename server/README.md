@@ -70,7 +70,7 @@ docker run --rm -v own-eleven-labs_studio-data:/data -v "$PWD":/out alpine tar c
 
 ## Без Docker: systemd --user
 
-Так студия сейчас работает на `rmzn.net` под пользователем `claudeui`.
+Запасной вариант. До 2026-12-08 студия так работала на `rmzn.net`, теперь там `docker compose`. Не запускайте оба сразу: они занимают один порт 8795.
 
 | Путь | Что |
 |---|---|
