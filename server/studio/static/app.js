@@ -137,6 +137,20 @@ const S = { me: null, voices: [], pc: null, active: [], view: null, poll: null, 
 
 async function loadVoices() { S.voices = (await GET("/api/voices")).voices; return S.voices; }
 const voiceName = (id) => (S.voices.find((v) => v.id === id) || {}).name || "голос удалён";
+const DESIGN_HINT = "Голос по описанию каждый раз звучит по-новому. Понравился вариант — нажмите «Закрепить голос» под записью, и дальше он будет звучать так же.";
+
+// A take of a voice described in words becomes a sample voice: cloning from it keeps the timbre.
+function PinButton(take, voiceId) {
+  const v = S.voices.find((x) => x.id === voiceId);
+  if (!take || !v || v.kind !== "design" || (take.duration_ms || 0) < 3000) return null;
+  return h("button", { class: "small", title: DESIGN_HINT, onclick: busy(async () => {
+    const name = prompt("Как назвать закреплённый голос?", `${v.name} · закреплён`);
+    if (name === null) return;
+    const r = await POST(`/api/takes/${take.id}/pin`, { name: name.trim() });
+    await loadVoices();
+    toast(`Готово: голос «${r.voice.name}» в списке голосов. Выберите его — он будет звучать как в этой записи`);
+  }) }, icon("spark"), "Закрепить голос");
+}
 
 // ---------- shared player: one sound at a time ----------
 const audio = new Audio();
@@ -424,6 +438,9 @@ async function viewQuick(main) {
   text.addEventListener("input", syncCount); syncCount();
   const lastVoice = Number(localStorage.getItem("oel.voice")) || (S.voices[0] && S.voices[0].id);
   const voice = VoiceSelect(lastVoice);
+  const voiceHint = h("small", { class: "faint" });
+  const syncHint = () => { const v = S.voices.find((x) => x.id === Number(voice.value)); voiceHint.textContent = v && v.kind === "design" ? DESIGN_HINT : ""; };
+  voice.addEventListener("change", syncHint); syncHint();
   const mood = MoodInput(localStorage.getItem("oel.mood") || "");
   const params = ParamsEditor();
   const offline = h("small", { class: "muted" });
@@ -449,7 +466,7 @@ async function viewQuick(main) {
     h("div", { class: "card stack" },
       h("div", {}, text, h("div", { class: "row between" }, count, h("small", { class: "faint", text: "Словарь произношений применяется сам" }))),
       h("div", { class: "grid2" },
-        h("div", {}, h("label", { text: "Голос" }), voice, S.voices.length ? null : h("small", {}, h("a", { href: "#/voices", text: "Добавить голос →" }))),
+        h("div", {}, h("label", { text: "Голос" }), voice, voiceHint, S.voices.length ? null : h("small", {}, h("a", { href: "#/voices", text: "Добавить голос →" }))),
         h("div", {}, h("label", { text: "Подача" }), mood.el)),
       h("details", { class: "more" }, h("summary", { text: "Тонкая настройка" }), h("div", {}, params.el)),
       h("div", { class: "actions" },
@@ -494,6 +511,7 @@ function RequestItem(r) {
     h("div", { class: "clamp2", text: r.text }),
     r.error && r.status === "failed" ? h("small", { class: "faint", text: r.error }) : null,
     r.take && !r.take.deleted ? h("div", { class: "row" }, h("div", { class: "grow" }, Player(`/api/takes/${r.take.id}/audio`, r.take.duration_ms)), Downloads(`/api/takes/${r.take.id}/audio`)) : null,
+    r.take && !r.take.deleted ? PinButton(r.take, r.voice_id) : null,
     r.take && r.take.deleted ? h("small", { class: "faint", text: "Запись удалена" }) : null,
     r.project_id ? h("a", { href: `#/projects/${r.project_id}`, class: "small" }, "Открыть проект →") : null,
     (r.status === "queued" || r.status === "running") && (!r.user_id || r.user_id === S.me.user.id) ? h("div", {}, h("button", { class: "ghost small", onclick: busy(async () => { await POST(`/api/requests/${r.id}/cancel`); poll(); }) }, "Отменить")) : null);
@@ -662,7 +680,7 @@ async function viewProject(main, id) {
           status.append(h("small", { class: "badge bad", text: `Ошибка: ${l.error}` }));
         }
         const sel = l.takes.find((t) => t.id === l.selected_take_id);
-        if (sel) status.append(h("div", { class: "row" }, h("div", { class: "grow" }, Player(`/api/takes/${sel.id}/audio`, sel.duration_ms)), Downloads(`/api/takes/${sel.id}/audio`)));
+        if (sel) status.append(h("div", { class: "row" }, h("div", { class: "grow" }, Player(`/api/takes/${sel.id}/audio`, sel.duration_ms)), Downloads(`/api/takes/${sel.id}/audio`), PinButton(sel, sel.voice_id)));
         if (l.takes.length > 1) {
           const n = l.takes.length;
           status.append(h("div", { class: "row" }, h("small", { class: "muted", text: "Версии:" }), h("div", { class: "versions" }, l.takes.slice().reverse().map((t, i) => h("span", {
@@ -875,12 +893,13 @@ async function viewVoices(main) {
   const renderList = () => {
     clear(list);
     if (!S.voices.length) { list.appendChild(h("div", { class: "empty", text: "Голосов пока нет. Запишите свой или опишите голос словами." })); return; }
+    if (S.voices.some((v) => v.kind === "design")) list.appendChild(h("p", { class: "faint", style: "margin:0 0 10px", text: DESIGN_HINT }));
     list.appendChild(h("div", { class: "card list" }, S.voices.map(VoiceItem)));
   };
 
   function VoiceItem(v) {
     const transcript = h("textarea", { value: v.transcript || "", rows: 2, placeholder: "Что сказано в образце — дословно" });
-    const descEdit = h("textarea", { value: v.description || "", rows: 2, maxlength: 1000 });
+    const descEdit = h("textarea", { value: v.description || "", rows: 2, maxlength: 400 });
     return h("div", { class: "item stack" },
       h("div", { class: "row between" },
         h("span", { class: "title", text: v.name }),

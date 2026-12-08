@@ -111,3 +111,57 @@ def test_env_model_is_the_default(tmp_path, monkeypatch):
     application = create_app(settings)
     from studio.routes_projects import codex_choice
     assert codex_choice(application.state.studio, MODELS) == ("m-big", "medium")
+
+
+def take_of(api, request_id):
+    reqs = api.get("/api/requests").json()["requests"]
+    return [r for r in reqs if r["id"] == request_id][0]["take"]
+
+
+def test_pin_a_described_voice(client, admin, worker, design_voice):
+    from conftest import wav_bytes
+    admin.post("/api/dictionary", json={"word": "Лиман", "replacement": "Лима́н"})
+    rid = admin.post("/api/synth", json={"text": "Привет, Лиман. Это проба голоса.", "voice_id": design_voice["id"], "mood": "тепло"}).json()["request"]["id"]
+    job = worker.lease()
+    spoken = job["payload"]["text"]
+    worker.result(job, wav_bytes(5))
+    take = take_of(admin, rid)
+    r = admin.post(f"/api/takes/{take['id']}/pin", json={"name": ""})
+    assert r.status_code == 200, r.text
+    pinned = r.json()["voice"]
+    assert pinned["kind"] == "sample" and pinned["status"] == "ready" and pinned["mine"] and not pinned["shared"]
+    assert pinned["name"] == "Сказочник · закреплён" and pinned["transcript"] == spoken and "Лима́н" in spoken
+    assert 4900 <= pinned["duration_ms"] <= 5100
+    manifest = worker.c.get("/api/worker/v1/voices", headers=worker.h).json()["voices"]
+    assert [v["voice_id"] for v in manifest] == [pinned["id"]]
+    # From now on the voice is cloned from that take, with its exact text.
+    admin.post("/api/synth", json={"text": "Дальше тем же голосом.", "voice_id": pinned["id"]})
+    job = worker.lease()
+    assert job["payload"]["voice"]["kind"] == "sample" and job["payload"]["voice"]["transcript"] == spoken
+    assert job["payload"]["instruct"] is None
+    # Others cannot take someone else's take.
+    guest = login(TestClient(client.app), "guest")
+    assert guest.post(f"/api/takes/{take['id']}/pin", json={}).status_code == 404
+
+
+def test_pin_uses_the_first_part_of_a_long_take(admin, worker, design_voice):
+    from conftest import wav_bytes
+    text = ("Первое предложение довольно длинное, чтобы текст разделился. " * 8) + ("Второе тоже. " * 10)
+    rid = admin.post("/api/synth", json={"text": text, "voice_id": design_voice["id"]}).json()["request"]["id"]
+    first = worker.lease()
+    worker.result(first, wav_bytes(4))
+    while job := worker.lease():
+        worker.result(job, wav_bytes(3))
+    take = take_of(admin, rid)
+    assert take["duration_ms"] > 7000
+    pinned = admin.post(f"/api/takes/{take['id']}/pin", json={"name": "Мой рассказчик"}).json()["voice"]
+    assert pinned["name"] == "Мой рассказчик" and pinned["transcript"] == first["payload"]["text"]
+    assert 3900 <= pinned["duration_ms"] <= 4100
+
+
+def test_pin_needs_a_long_enough_take(admin, worker, design_voice):
+    from conftest import wav_bytes
+    rid = admin.post("/api/synth", json={"text": "Коротко.", "voice_id": design_voice["id"]}).json()["request"]["id"]
+    worker.result(worker.lease(), wav_bytes(1))
+    r = admin.post(f"/api/takes/{take_of(admin, rid)['id']}/pin", json={})
+    assert r.status_code == 400 and "короче 3 секунд" in r.json()["detail"]

@@ -48,6 +48,21 @@ def wav_info(path: Path) -> WavInfo:
         raise AudioError(f"не WAV PCM: {e}") from e
 
 
+def cut_wav(src: Path, dest: Path, length_ms: int | None = None) -> WavInfo:
+    """Copy the first length_ms of a WAV PCM file (all of it when length_ms is None)."""
+    try:
+        with wave.open(str(src), "rb") as r:
+            params = r.getparams()
+            frames = r.getnframes() if length_ms is None else min(r.getnframes(), int(r.getframerate() * length_ms / 1000))
+            data = r.readframes(frames)
+        with wave.open(str(dest), "wb") as w:
+            w.setparams(params)
+            w.writeframes(data)
+    except (wave.Error, EOFError) as e:
+        raise AudioError(f"не WAV PCM: {e}") from e
+    return wav_info(dest)
+
+
 def ffmpeg_path(ffmpeg: str) -> str | None:
     if os.path.sep in ffmpeg:
         return ffmpeg if os.access(ffmpeg, os.X_OK) else None

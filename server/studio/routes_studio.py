@@ -331,6 +331,57 @@ def take_view(t: sqlite3.Row | None) -> dict[str, Any] | None:
             "deleted": t["deleted_at"] is not None, "line_id": t["line_id"]}
 
 
+class PinIn(BaseModel):
+    name: str | None = Field(None, max_length=80)
+
+
+@router.post("/takes/{take_id}/pin")
+def pin_take(take_id: int, body: PinIn, user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio)):
+    """Turn a take into a sample voice. A voice described in words sounds different on every run;
+    cloning from one take the user liked keeps it the same. The take's text is known exactly, so the
+    new voice gets a precise transcript and can use VoxCPM2's Hi-Fi cloning."""
+    t = s.db.one("select * from takes where id=?", (take_id,))
+    if not can_access_take(s, user, t):
+        raise HTTPException(404, "Запись не найдена")
+    jobs = s.db.all("select payload_json, result_json from jobs where request_id=? and kind='synth' order by chunk_index",
+                    (t["request_id"],)) if t["request_id"] else []
+    if not jobs:
+        raise HTTPException(400, "Для этой записи не сохранилось, какой текст звучал. Озвучьте фразу ещё раз и закрепите новую запись")
+    spoken = json.loads(jobs[0]["payload_json"])["text"]
+    # A long take was voiced in parts; the first part alone, with its exact text, makes the sample.
+    first_ms = (json.loads(jobs[0]["result_json"] or "{}").get("duration_ms") if len(jobs) > 1 else None)
+    try:
+        s.ensure_space()
+    except StudioError as e:
+        raise err(e)
+    tmp = s.settings.audio_dir / "incoming" / f"pin-{uuid.uuid4().hex}.wav"
+    try:
+        info = audio.cut_wav(s.path(t["audio_path"]), tmp, first_ms)
+    except (audio.AudioError, OSError) as e:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, "Не удалось прочитать запись") from e
+    if info.duration_ms < 3000:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, "Запись короче 3 секунд. Для образца озвучьте фразу на 5–20 секунд и закрепите её")
+    if info.duration_ms > 60000:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, "Первая часть записи длиннее минуты. Для образца озвучьте фразу на 5–20 секунд")
+    source = s.db.one("select * from voices where id=?", (t["voice_id"],)) if t["voice_id"] else None
+    name = (body.name or "").strip() or f"{source['name'] if source else 'Голос'} · закреплён"
+    description = (source["description"] if source and source["kind"] == "design" else None)
+    vid = s.db.run("insert into voices(owner_id,kind,name,language,description,shared,consent,status,transcript,created_at)"
+                   " values(?,'sample',?,?,?,0,1,'ready',?,?)",
+                   (user["id"], name[:80], (source["language"] if source else None) or "ru", description, spoken, now()))
+    vdir = s.settings.audio_dir / "samples" / str(vid)
+    vdir.mkdir(parents=True, exist_ok=True)
+    sha = audio.sha256_file(tmp)
+    final = vdir / f"{sha}.wav"
+    shutil.move(tmp, final)
+    s.db.run("update voices set sample_path=?, sample_sha256=?, sample_bytes=?, duration_ms=? where id=?",
+             (s.rel(final), sha, final.stat().st_size, info.duration_ms, vid))
+    return {"voice": voice_view(s.db.one("select * from voices where id=?", (vid,)), user)}
+
+
 def can_access_take(s: Studio, user: sqlite3.Row, t: sqlite3.Row | None) -> bool:
     if t is None or t["deleted_at"] is not None:
         return False
