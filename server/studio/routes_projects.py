@@ -16,7 +16,7 @@ from . import audio
 from .codex import CodexError, CodexService
 from .core import Studio, StudioError, clean_params
 from .db import now
-from .deps import current_user, studio
+from .deps import admin_user, current_user, studio
 from .routes_studio import audio_response, err, request_view, take_view
 
 router = APIRouter(prefix="/api", tags=["projects"])
@@ -48,7 +48,7 @@ def require_role(s: Studio, user: sqlite3.Row, project_id: int, need: str = "lis
 
 def project_view(p: sqlite3.Row) -> dict[str, Any]:
     return {"id": p["id"], "title": p["title"], "voice_id": p["voice_id"], "mood": p["mood"], "pause_ms": p["pause_ms"],
-            "params": json.loads(p["params_json"] or "{}"), "codex_model": p["codex_model"], "codex_effort": p["codex_effort"],
+            "params": json.loads(p["params_json"] or "{}"),
             "created_at": p["created_at"], "updated_at": p["updated_at"], "owner_id": p["owner_id"]}
 
 
@@ -134,8 +134,6 @@ class ProjectPatch(BaseModel):
     mood: str | None = Field(None, max_length=300)
     pause_ms: int | None = Field(None, ge=0, le=10000)
     params: dict[str, Any] | None = None
-    codex_model: str | None = Field(None, max_length=100)
-    codex_effort: str | None = Field(None, max_length=20)
 
 
 @router.patch("/projects/{project_id}")
@@ -416,6 +414,21 @@ def codex_service(request: Request) -> CodexService:
     return request.app.state.codex
 
 
+def codex_choice(s: Studio, models: list[dict[str, Any]]) -> tuple[str | None, str | None]:
+    """The model and effort everyone uses: the admin's choice, else STUDIO_CODEX_*, else the Codex default."""
+    saved = {r["key"]: r["value"] for r in s.db.all("select key, value from meta where key in ('codex_model','codex_effort')")}
+    ids = [m["id"] for m in models]
+    fallback = next((m["id"] for m in models if m.get("default")), ids[0] if ids else None)
+    model = saved.get("codex_model") or s.settings.codex_default_model or fallback
+    if ids and model not in ids:
+        model = fallback
+    effort = saved.get("codex_effort") or s.settings.codex_default_effort or None
+    info = next((m for m in models if m["id"] == model), None)
+    if info and info.get("efforts") and effort not in info["efforts"]:
+        effort = info.get("default_effort") or info["efforts"][0]
+    return model, effort
+
+
 @router.get("/codex/status")
 async def codex_status(user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio), c: CodexService = Depends(codex_service)):
     if not (c.available and user["codex_enabled"]):
@@ -427,9 +440,34 @@ async def codex_status(user: sqlite3.Row = Depends(current_user), s: Studio = De
         return {"enabled": True, "ready": False, "reason": f"Codex недоступен: {e}", "models": []}
     if not account["signed_in"]:
         return {"enabled": True, "ready": False, "reason": "Владелец ещё не выполнил вход в Codex на сервере", "models": models}
+    model, effort = codex_choice(s, models)
     return {"enabled": True, "ready": True, "plan": account.get("plan"), "models": models,
-            "default_model": s.settings.codex_default_model or next((m["id"] for m in models if m["default"]), models[0]["id"] if models else None),
-            "default_effort": s.settings.codex_default_effort}
+            "model": model, "effort": effort, "can_choose": user["role"] == "admin"}
+
+
+class CodexChoiceIn(BaseModel):
+    model: str = Field(min_length=1, max_length=100)
+    effort: str = Field(min_length=1, max_length=20)
+
+
+@router.post("/admin/codex")
+async def set_codex_choice(body: CodexChoiceIn, user: sqlite3.Row = Depends(admin_user), s: Studio = Depends(studio),
+                           c: CodexService = Depends(codex_service)):
+    """Only the admin picks the model and the reasoning effort; the choice applies to everyone."""
+    try:
+        models = await c.models() if c.available else []
+    except (CodexError, asyncio.TimeoutError):
+        models = []
+    if models:
+        info = next((m for m in models if m["id"] == body.model), None)
+        if info is None:
+            raise HTTPException(400, "Нет такой модели")
+        if info.get("efforts") and body.effort not in info["efforts"]:
+            raise HTTPException(400, "Эта модель не поддерживает такой уровень")
+    with s.db.tx() as conn:
+        for key, value in (("codex_model", body.model), ("codex_effort", body.effort)):
+            conn.execute("insert into meta(key,value) values(?,?) on conflict(key) do update set value=excluded.value", (key, value))
+    return {"model": body.model, "effort": body.effort}
 
 
 def message_view(m: sqlite3.Row) -> dict[str, Any]:
@@ -473,8 +511,6 @@ def project_context(s: Studio, user: sqlite3.Row, project_id: int) -> str:
 
 class CodexIn(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
-    model: str | None = Field(None, max_length=100)
-    effort: str | None = Field(None, max_length=20)
 
 
 @router.post("/projects/{project_id}/codex")
@@ -486,9 +522,11 @@ async def codex_ask(project_id: int, body: CodexIn, user: sqlite3.Row = Depends(
     if s.db.one("select 1 from codex_messages where project_id=? and status='pending'", (project_id,)):
         raise HTTPException(409, "Модель ещё отвечает на прошлое сообщение")
     p = s.db.one("select * from projects where id=?", (project_id,))
-    model = body.model or p["codex_model"] or s.settings.codex_default_model or None
-    effort = body.effort or p["codex_effort"] or s.settings.codex_default_effort or None
-    s.db.run("update projects set codex_model=?, codex_effort=? where id=?", (model, effort, project_id))
+    try:
+        models = await c.models()
+    except (CodexError, asyncio.TimeoutError):
+        models = []
+    model, effort = codex_choice(s, models)
     s.db.run("insert into codex_messages(project_id,user_id,role,text,created_at) values(?,?,'user',?,?)", (project_id, user["id"], body.message, now()))
     mid = s.db.run("insert into codex_messages(project_id,role,status,text,model,effort,created_at) values(?, 'assistant','pending','',?,?,?)",
                    (project_id, model, effort, now()))

@@ -203,10 +203,13 @@ function Progress(req) {
 
 // ---------- voice / mood / params widgets ----------
 function VoiceSelect(value, { allowDefault = false, defaultLabel = "Как в проекте" } = {}) {
+  const opt = (v) => h("option", { value: v.id, text: v.kind === "design" && !v.preset ? `${v.name} · по описанию` : v.name, selected: v.id === value });
+  const groups = [["Мои голоса", S.voices.filter((v) => v.mine)], ["Готовые голоса", S.voices.filter((v) => v.preset)], ["Голоса участников", S.voices.filter((v) => !v.mine && !v.preset)]]
+    .filter(([, list]) => list.length);
   const sel = h("select", {},
     allowDefault ? h("option", { value: "", text: defaultLabel }) : null,
     !allowDefault && !S.voices.length ? h("option", { value: "", text: "Сначала добавьте голос" }) : null,
-    S.voices.map((v) => h("option", { value: v.id, text: v.kind === "design" ? `${v.name} · по описанию` : v.name, selected: v.id === value })));
+    groups.length > 1 ? groups.map(([label, list]) => h("optgroup", { label }, list.map(opt))) : S.voices.map(opt));
   if (value == null && allowDefault) sel.value = "";
   return sel;
 }
@@ -758,6 +761,36 @@ const OP_TEXT = {
   synthesize: (o, n) => (o.line_ids ? `Озвучить реплики ${o.line_ids.map(n).join(", ")}` : "Озвучить изменённые реплики"),
 };
 
+const EFFORT_TEXT = { minimal: "минимум", low: "быстро", medium: "обычно", high: "вдумчиво", xhigh: "очень вдумчиво", max: "максимум", ultra: "ультра" };
+
+// The model and reasoning effort are one choice for the whole studio; only the admin changes it.
+function CodexChoice(status) {
+  const model = h("select", {});
+  const effort = h("select", {});
+  const fillEfforts = (cur) => {
+    const m = status.models.find((x) => x.id === model.value) || {};
+    const list = m.efforts && m.efforts.length ? m.efforts : ["low", "medium", "high"];
+    clear(effort);
+    list.forEach((e) => effort.appendChild(h("option", { value: e, text: EFFORT_TEXT[e] || e, selected: e === cur })));
+    if (!list.includes(cur)) effort.value = m.default_effort && list.includes(m.default_effort) ? m.default_effort : list[0];
+  };
+  status.models.forEach((m) => model.appendChild(h("option", { value: m.id, text: m.name, selected: m.id === status.model })));
+  fillEfforts(status.effort);
+  const save = busy(async () => {
+    const r = await POST("/api/admin/codex", { model: model.value, effort: effort.value });
+    status.model = r.model; status.effort = r.effort;
+    toast(`Для всех: ${model.selectedOptions[0]?.text || r.model} · ${EFFORT_TEXT[r.effort] || r.effort}`);
+  });
+  model.addEventListener("change", () => { fillEfforts(effort.value); save(); });
+  effort.addEventListener("change", save);
+  return h("div", { class: "grow row nowrap", title: "Модель и уровень размышлений для всех участников" }, model, effort);
+}
+
+function codexChoiceText(status) {
+  const m = status.models.find((x) => x.id === status.model);
+  return `${m ? m.name : status.model || "модель по умолчанию"} · ${EFFORT_TEXT[status.effort] || status.effort || "обычно"}`;
+}
+
 async function CodexPanel(projectId, data, reloadProject) {
   const el = h("div", { class: "card stack" });
   let status;
@@ -765,8 +798,6 @@ async function CodexPanel(projectId, data, reloadProject) {
   const msgs = h("div", { class: "chat" });
   const input = h("textarea", { placeholder: "Например: «Напиши сценарий поздравления на 6 реплик» или «Сделай третью реплику нежнее и озвучь её»", rows: 3 });
   const send = h("button", { class: "primary small" }, icon("spark"), "Отправить");
-  const model = h("select", {});
-  const effort = h("select", {});
   let timer = null;
   let destroyed = false;
 
@@ -775,15 +806,7 @@ async function CodexPanel(projectId, data, reloadProject) {
     el.append(h("p", { class: "muted", text: status.reason || "Ассистент недоступен" }));
     return { el, destroy() {} };
   }
-  const fillEfforts = () => {
-    const m = status.models.find((x) => x.id === model.value) || {};
-    const cur = effort.value || data.project.codex_effort || status.default_effort;
-    clear(effort);
-    (m.efforts && m.efforts.length ? m.efforts : ["low", "medium", "high"]).forEach((e) => effort.appendChild(h("option", { value: e, text: { low: "быстро", medium: "обычно", high: "вдумчиво", xhigh: "очень вдумчиво", max: "максимум", ultra: "ультра", minimal: "минимум" }[e] || e, selected: e === cur })));
-  };
-  status.models.forEach((m) => model.appendChild(h("option", { value: m.id, text: m.name, selected: m.id === (data.project.codex_model || status.default_model) })));
-  model.addEventListener("change", fillEfforts);
-  fillEfforts();
+  const choice = status.can_choose ? CodexChoice(status) : h("small", { class: "grow faint", text: codexChoiceText(status) });
 
   const lineNo = (lid) => { const i = data.lines.findIndex((l) => l.id === lid); return i >= 0 ? `№${i + 1}` : `#${lid}`; };
 
@@ -830,12 +853,12 @@ async function CodexPanel(projectId, data, reloadProject) {
   send.addEventListener("click", busy(async () => {
     const text = input.value.trim();
     if (!text) return;
-    await POST(`/api/projects/${projectId}/codex`, { message: text, model: model.value, effort: effort.value });
+    await POST(`/api/projects/${projectId}/codex`, { message: text });
     input.value = "";
     load();
   }));
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send.click(); });
-  el.append(msgs, input, h("div", { class: "row" }, h("div", { class: "grow row nowrap" }, model, effort), send));
+  el.append(msgs, input, h("div", { class: "row" }, choice, send));
   load();
   return { el, destroy() { destroyed = true; clearTimeout(timer); } };
 }
@@ -857,22 +880,27 @@ async function viewVoices(main) {
 
   function VoiceItem(v) {
     const transcript = h("textarea", { value: v.transcript || "", rows: 2, placeholder: "Что сказано в образце — дословно" });
+    const descEdit = h("textarea", { value: v.description || "", rows: 2, maxlength: 1000 });
     return h("div", { class: "item stack" },
       h("div", { class: "row between" },
         h("span", { class: "title", text: v.name }),
         h("div", { class: "row" },
           h("span", { class: "badge", text: v.kind === "design" ? "по описанию" : `образец · ${fmtDur(v.duration_ms)}` }),
           v.status === "processing" ? h("span", { class: "badge warn", text: "ждёт расшифровки" }) : null,
-          !v.mine ? h("span", { class: "badge", text: v.owner_name ? `голос: ${v.owner_name}` : "общий" }) : null)),
+          v.preset ? h("span", { class: "badge", text: "готовый" }) : !v.mine ? h("span", { class: "badge", text: v.owner_name ? `голос: ${v.owner_name}` : "общий" }) : null)),
       v.description ? h("small", { class: "muted", text: v.description }) : null,
       v.has_sample ? Player(`/api/voices/${v.id}/sample`, v.duration_ms) : null,
-      v.mine ? h("details", { class: "more" }, h("summary", { text: "Настройки" }), h("div", { class: "stack" },
+      v.editable ? h("details", { class: "more" }, h("summary", { text: "Настройки" }), h("div", { class: "stack" },
+        v.kind === "design" ? h("div", {}, h("label", { text: "Описание голоса" }), descEdit,
+          h("div", { class: "actions", style: "margin-top:6px" },
+            h("button", { class: "small", onclick: busy(async () => { await PATCH(`/api/voices/${v.id}`, { description: descEdit.value }); toast("Сохранено"); await loadVoices(); renderList(); }) }, "Сохранить"))) : null,
         v.kind === "sample" ? h("div", {}, h("label", { text: "Расшифровка образца (точная расшифровка улучшает сходство)" }), transcript,
           h("div", { class: "actions", style: "margin-top:6px" },
             h("button", { class: "small", onclick: busy(async () => { await PATCH(`/api/voices/${v.id}`, { transcript: transcript.value }); toast("Сохранено"); await loadVoices(); renderList(); }) }, "Сохранить"),
             h("button", { class: "small ghost", onclick: busy(async () => { await POST(`/api/voices/${v.id}/transcribe`); toast("Распознаем на ПК"); await loadVoices(); renderList(); }) }, "Распознать заново"))) : null,
-        h("label", { class: "check" }, h("input", { type: "checkbox", checked: v.shared, onchange: (e) => PATCH(`/api/voices/${v.id}`, { shared: e.target.checked }).then(loadVoices) }), "Доступен другим участникам студии"),
-        h("div", {}, h("button", { class: "small danger", onclick: busy(async () => { if (!confirm(`Удалить голос «${v.name}»? Образец будет удалён и с ПК.`)) return; await DEL(`/api/voices/${v.id}`); await loadVoices(); renderList(); }) }, icon("trash"), "Удалить голос")))) : null);
+        v.preset ? h("small", { class: "faint", text: "Готовый голос виден всем участникам. Менять и удалять его может только администратор." })
+          : h("label", { class: "check" }, h("input", { type: "checkbox", checked: v.shared, onchange: (e) => PATCH(`/api/voices/${v.id}`, { shared: e.target.checked }).then(loadVoices) }), "Доступен другим участникам студии"),
+        h("div", {}, h("button", { class: "small danger", onclick: busy(async () => { if (!confirm(v.kind === "sample" ? `Удалить голос «${v.name}»? Образец будет удалён и с ПК.` : `Удалить голос «${v.name}»?`)) return; await DEL(`/api/voices/${v.id}`); await loadVoices(); renderList(); }) }, icon("trash"), "Удалить голос")))) : null);
   }
 
   // --- adder ---
@@ -1158,7 +1186,8 @@ async function viewPeople(main) {
   const cs = await GET("/api/codex/status", { quiet: true }).catch(() => ({ enabled: false, reason: "недоступен" }));
   codex.append(h("h3", { text: "Ассистент (Codex)" }),
     cs.ready ? h("p", { text: `Вход выполнен${cs.plan ? ` · план ${cs.plan}` : ""}. Моделей: ${cs.models.length}.` }) : h("p", { class: "muted", text: cs.reason || "Не готов" }),
-    !cs.ready ? h("small", { class: "faint", text: "Вход в подписку выполняется один раз в терминале сервера: см. server/README.md, раздел «Codex»." }) : null);
+    cs.ready && cs.can_choose ? h("div", { class: "stack" }, h("label", { text: "Модель и уровень размышлений для всех участников" }), CodexChoice(cs)) : null,
+    !cs.ready ? h("small", { class: "faint", text: "Вход в подписку выполняется один раз на сервере: docker compose exec -it studio codex login --device-auth (см. server/README.md, раздел «Codex»)." }) : null);
 }
 
 // ---------- account ----------

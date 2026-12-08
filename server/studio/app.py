@@ -20,6 +20,7 @@ from .codex import CodexService
 from .config import Settings, load_settings
 from .core import Studio
 from .db import Database, init_db
+from .presets import seed_preset_voices
 from .security import hash_password
 
 log = logging.getLogger("studio")
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     studio = Studio(settings, db)
     codex = CodexService(settings)
     bootstrap_admin(db)
+    seed_preset_voices(db)
     # A restart interrupts any model answer in flight.
     db.run("update codex_messages set status='error', text='Прервано перезапуском сервера, отправьте ещё раз' where status='pending'")
 

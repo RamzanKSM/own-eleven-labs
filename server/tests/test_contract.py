@@ -171,12 +171,13 @@ def test_pc_status(admin, worker):
 
 def test_privacy_between_users(client, admin, design_voice):
     guest = login(TestClient(client.app), "guest")
-    assert guest.get("/api/voices").json()["voices"] == []
+    own = lambda: [v for v in guest.get("/api/voices").json()["voices"] if not v["preset"]]  # noqa: E731
+    assert own() == []
     assert guest.post("/api/synth", json={"text": "x", "voice_id": design_voice["id"]}).status_code == 400
     pid = admin.post("/api/projects", json={"title": "Секрет"}).json()["project"]["id"]
     assert guest.get(f"/api/projects/{pid}").status_code == 404
     admin.patch(f"/api/voices/{design_voice['id']}", json={"shared": True})
-    assert len(guest.get("/api/voices").json()["voices"]) == 1
+    assert len(own()) == 1
     admin.post(f"/api/projects/{pid}/members", json={"login": "guest", "role": "listener"})
     assert guest.get(f"/api/projects/{pid}").json()["role"] == "listener"
     assert guest.post(f"/api/projects/{pid}/lines", json={"text": "нельзя"}).status_code == 403

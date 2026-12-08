@@ -89,17 +89,23 @@ def state(user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio)
 # ---------- voices ----------
 
 def voice_view(v: sqlite3.Row, user: sqlite3.Row) -> dict[str, Any]:
+    preset = v["owner_id"] is None
+    mine = v["owner_id"] == user["id"]
     return {
         "id": v["id"], "kind": v["kind"], "name": v["name"], "language": v["language"], "description": v["description"],
-        "shared": bool(v["shared"]), "mine": v["owner_id"] == user["id"], "transcript": v["transcript"],
+        "shared": bool(v["shared"]), "mine": mine, "preset": preset, "editable": mine or (preset and user["role"] == "admin"),
+        "transcript": v["transcript"],
         "duration_ms": v["duration_ms"], "status": v["status"], "created_at": v["created_at"],
         "has_sample": bool(v["sample_path"]),
     }
 
 
 def _voice_for(s: Studio, user: sqlite3.Row, voice_id: int, own: bool = False) -> sqlite3.Row:
+    """own=True: the caller may change the voice — its owner, or the admin for a ready-made voice."""
     v = s.db.one("select * from voices where id=?", (voice_id,))
-    if not s.voice_visible(user, v) or (own and v["owner_id"] != user["id"]):
+    if not s.voice_visible(user, v):
+        raise HTTPException(404, "Голос не найден")
+    if own and v["owner_id"] != user["id"] and not (v["owner_id"] is None and user["role"] == "admin"):
         raise HTTPException(404, "Голос не найден")
     return v
 
@@ -107,7 +113,9 @@ def _voice_for(s: Studio, user: sqlite3.Row, voice_id: int, own: bool = False) -
 @router.get("/voices")
 def list_voices(user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio)):
     rows = s.db.all("select v.*, u.display_name owner_name from voices v left join users u on u.id=v.owner_id"
-                    " where v.deleted_at is null and (? or v.owner_id=? or v.shared=1) order by v.owner_id!=?, v.name collate nocase",
+                    " where v.deleted_at is null and (? or v.owner_id=? or v.shared=1)"
+                    " order by case when v.owner_id=? then 0 when v.owner_id is null then 1 else 2 end,"
+                    " case when v.owner_id is null then v.id else 0 end, v.name collate nocase",
                     (1 if user["role"] == "admin" else 0, user["id"], user["id"]))
     return {"voices": [dict(voice_view(v, user), owner_name=v["owner_name"]) for v in rows]}
 
@@ -203,7 +211,7 @@ def patch_voice(voice_id: int, body: VoicePatch, user: sqlite3.Row = Depends(cur
                 c.execute(f"update voices set {field}=? where id=?", (value.strip(), voice_id))
         if body.transcript is not None:
             c.execute("update voices set transcript=?, status='ready' where id=?", (body.transcript.strip() or None, voice_id))
-        if body.shared is not None:
+        if body.shared is not None and v["owner_id"] is not None:  # ready-made voices stay shared
             c.execute("update voices set shared=? where id=?", (int(body.shared), voice_id))
     return {"voice": voice_view(s.db.one("select * from voices where id=?", (v["id"],)), user)}
 
