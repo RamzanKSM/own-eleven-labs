@@ -7,7 +7,7 @@ ARG CODEX_VERSION=0.174.0
 ARG CODEX_SHA256=f724403204e9c42ce4d4f7d4a3de15b1d7aadb267cd0dd86e1f8d6e6da54aca1
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl bubblewrap \
  && rm -rf /var/lib/apt/lists/*
 
 RUN if [ -n "$CODEX_VERSION" ]; then \
