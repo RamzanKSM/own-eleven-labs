@@ -30,7 +30,10 @@ def project_role(s: Studio, user: sqlite3.Row, project_id: int) -> str | None:
     if p["owner_id"] == user["id"]:
         return "owner"
     m = s.db.one("select role from project_members where project_id=? and user_id=?", (project_id, user["id"]))
-    return m["role"] if m else None
+    if m:
+        return m["role"]
+    # The admin can open and listen to every project.
+    return "listener" if user["role"] == "admin" else None
 
 
 def require_role(s: Studio, user: sqlite3.Row, project_id: int, need: str = "listener") -> str:
@@ -57,13 +60,14 @@ def touch(s: Studio, project_id: int) -> None:
 
 @router.get("/projects")
 def list_projects(user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio)):
+    is_admin = 1 if user["role"] == "admin" else 0
     rows = s.db.all(
-        "select p.*, (select count(*) from lines l where l.project_id=p.id) n_lines,"
+        "select p.*, u.display_name owner_name, (select count(*) from lines l where l.project_id=p.id) n_lines,"
         " (select count(*) from lines l where l.project_id=p.id and l.selected_take_id is not null) n_ready,"
-        " case when p.owner_id=? then 'owner' else (select role from project_members m where m.project_id=p.id and m.user_id=?) end role"
-        " from projects p where p.deleted_at is null and (p.owner_id=? or exists(select 1 from project_members m where m.project_id=p.id and m.user_id=?))"
-        " order by p.updated_at desc", (user["id"],) * 4)
-    return {"projects": [dict(project_view(r), n_lines=r["n_lines"], n_ready=r["n_ready"], role=r["role"]) for r in rows]}
+        " case when p.owner_id=? then 'owner' else coalesce((select role from project_members m where m.project_id=p.id and m.user_id=?), 'listener') end role"
+        " from projects p join users u on u.id=p.owner_id where p.deleted_at is null and (? or p.owner_id=? or exists(select 1 from project_members m where m.project_id=p.id and m.user_id=?))"
+        " order by p.owner_id!=?, p.updated_at desc", (user["id"], user["id"], is_admin, user["id"], user["id"], user["id"]))
+    return {"projects": [dict(project_view(r), n_lines=r["n_lines"], n_ready=r["n_ready"], role=r["role"], owner_name=r["owner_name"]) for r in rows]}
 
 
 class ProjectIn(BaseModel):

@@ -89,7 +89,7 @@ class ApiError extends Error { constructor(msg, status) { super(msg); this.statu
 function validationText(detail) {
   const first = detail[0] || {};
   const field = (first.loc || []).slice(-1)[0];
-  if (field === "password" || field === "new") return "Пароль: не меньше 8 символов";
+  if (field === "password" || field === "new") return "Пароль: не меньше 6 символов";
   if (first.type === "string_too_short") return "Заполните поле";
   if (first.type === "string_too_long") return "Слишком длинный текст";
   return "Проверьте заполнение полей";
@@ -97,7 +97,6 @@ function validationText(detail) {
 
 async function api(method, url, body, opts = {}) {
   const init = { method, headers: {}, credentials: "same-origin" };
-  if (method !== "GET") init.headers["X-Studio"] = "1";
   if (opts.form) init.body = opts.form;
   else if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
   let r;
@@ -261,7 +260,7 @@ const NAV_DESKTOP_EXTRA = [["#/dictionary", "Словарь", "book"], ["#/pc", 
 let shell = null;
 function buildShell() {
   const pill = h("span", { class: "pc-pill", title: "Состояние домашнего ПК", onclick: () => { location.hash = "#/pc"; } }, h("span", { class: "dot" }), h("span", { class: "label", text: "ПК…" }));
-  const top = h("header", { class: "topbar" }, h("a", { href: "#/", class: "brand" }, "Студия", h("span", { text: " · " }), "голос"), h("div", { class: "spacer" }), pill);
+  const top = h("header", { class: "topbar" }, h("a", { href: "#/", class: "brand" }, h("span", { class: "liman-mark", text: "Лиман" }), h("small", { class: "brand-sub", text: "студия голоса" })), h("div", { class: "spacer" }), pill);
   const side = h("nav", { class: "sidenav" });
   const tabs = h("nav", { class: "tabbar" });
   const main = h("main");
@@ -386,7 +385,7 @@ async function viewLogin(root) {
       location.hash = "#/";
     } catch { /* toast shown */ } finally { submit.disabled = false; }
   });
-  root.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { text: "Студия" }), h("div", { class: "sub", text: "Закрытая студия озвучки" }), form)));
+  root.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { class: "liman", text: "Лиман" }), h("div", { class: "sub", text: "студия голоса" }), form)));
   login.focus();
 }
 
@@ -394,15 +393,15 @@ async function viewInvite(root, token) {
   let info;
   try { info = await GET(`/api/auth/invite/${token}`, { quiet: true }); }
   catch (e) {
-    root.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { text: "Студия" }), h("p", { class: "sub", text: e.message }), h("a", { href: "#/login", text: "Ко входу" }))));
+    root.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { class: "liman", text: "Лиман" }), h("p", { class: "sub", text: e.message }), h("a", { href: "#/login", text: "Ко входу" }))));
     return;
   }
-  const p1 = h("input", { type: "password", autocomplete: "new-password", minlength: 8 });
-  const p2 = h("input", { type: "password", autocomplete: "new-password", minlength: 8 });
+  const p1 = h("input", { type: "password", autocomplete: "new-password", minlength: 6 });
+  const p2 = h("input", { type: "password", autocomplete: "new-password", minlength: 6 });
   const submit = h("button", { class: "primary", type: "submit", text: "Сохранить и войти", style: "width:100%" });
   const form = h("form", { class: "stack" },
     h("p", { class: "muted", text: `${info.display_name}, придумайте пароль для входа. Логин: ${info.login}` }),
-    h("div", {}, h("label", { text: "Пароль (не меньше 8 символов)" }), p1), h("div", {}, h("label", { text: "Ещё раз" }), p2), submit);
+    h("div", {}, h("label", { text: "Пароль (не меньше 6 символов)" }), p1), h("div", {}, h("label", { text: "Ещё раз" }), p2), submit);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (p1.value !== p2.value) return toast("Пароли не совпадают", "bad");
@@ -410,7 +409,7 @@ async function viewInvite(root, token) {
     try { await POST(`/api/auth/invite/${token}`, { password: p1.value }); S.me = null; location.hash = "#/"; }
     catch { /* toast */ } finally { submit.disabled = false; }
   });
-  root.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { text: "Добро пожаловать" }), form)));
+  root.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("h1", { class: "liman", text: "Лиман" }), h("div", { class: "sub", text: "добро пожаловать в студию голоса" }), form)));
 }
 
 // ---------- quick synthesis ----------
@@ -488,13 +487,13 @@ function RequestItem(r) {
   const status = { done: null, failed: h("span", { class: "badge bad", text: "ошибка" }), canceled: h("span", { class: "badge", text: "отменено" }),
     queued: h("span", { class: "badge warn", text: "в очереди" }), running: h("span", { class: "badge warn", text: "озвучивается" }) }[r.status];
   return h("div", { class: "item stack" },
-    h("div", { class: "row between" }, h("small", { class: "muted", text: `${label} · ${r.voice_name || voiceName(r.voice_id)}${r.mood ? ` · ${r.mood}` : ""} · ${fmtTime(r.created_at)}` }), status),
+    h("div", { class: "row between" }, h("small", { class: "muted", text: `${r.user_id && S.me && r.user_id !== S.me.user.id ? `${r.user_name} · ` : ""}${label} · ${r.voice_name || voiceName(r.voice_id)}${r.mood ? ` · ${r.mood}` : ""} · ${fmtTime(r.created_at)}` }), status),
     h("div", { class: "clamp2", text: r.text }),
     r.error && r.status === "failed" ? h("small", { class: "faint", text: r.error }) : null,
     r.take && !r.take.deleted ? h("div", { class: "row" }, h("div", { class: "grow" }, Player(`/api/takes/${r.take.id}/audio`, r.take.duration_ms)), Downloads(`/api/takes/${r.take.id}/audio`)) : null,
     r.take && r.take.deleted ? h("small", { class: "faint", text: "Запись удалена" }) : null,
     r.project_id ? h("a", { href: `#/projects/${r.project_id}`, class: "small" }, "Открыть проект →") : null,
-    r.status === "queued" || r.status === "running" ? h("div", {}, h("button", { class: "ghost small", onclick: busy(async () => { await POST(`/api/requests/${r.id}/cancel`); poll(); }) }, "Отменить")) : null);
+    (r.status === "queued" || r.status === "running") && (!r.user_id || r.user_id === S.me.user.id) ? h("div", {}, h("button", { class: "ghost small", onclick: busy(async () => { await POST(`/api/requests/${r.id}/cancel`); poll(); }) }, "Отменить")) : null);
 }
 
 // ---------- projects ----------
@@ -519,7 +518,7 @@ async function viewProjects(main) {
   const data = await GET("/api/projects");
   if (!data.projects.length) { form.open = true; list.appendChild(h("div", { class: "empty", text: "Проектов пока нет" })); return; }
   list.appendChild(h("div", { class: "card list" }, data.projects.map((p) => h("a", { class: "item", href: `#/projects/${p.id}`, style: "display:block;color:inherit;text-decoration:none" },
-    h("div", { class: "row between" }, h("span", { class: "title", text: p.title }), p.role !== "owner" ? h("span", { class: "badge", text: p.role === "editor" ? "совместный" : "только слушать" }) : null),
+    h("div", { class: "row between" }, h("span", { class: "title", text: p.title }), p.role !== "owner" ? h("span", { class: "badge", text: `${p.owner_name}${p.role === "editor" ? " · совместный" : " · слушать"}` }) : null),
     h("small", { class: "muted", text: `${p.n_ready} из ${p.n_lines} ${plural(p.n_lines, "реплики", "реплик", "реплик")} озвучено · ${fmtAgo(p.updated_at)}` }),
     p.n_lines ? h("div", { class: "progress", style: "margin-top:8px" }, h("i", { style: `width:${Math.round((p.n_ready / p.n_lines) * 100)}%` })) : null))));
 }
@@ -864,7 +863,7 @@ async function viewVoices(main) {
         h("div", { class: "row" },
           h("span", { class: "badge", text: v.kind === "design" ? "по описанию" : `образец · ${fmtDur(v.duration_ms)}` }),
           v.status === "processing" ? h("span", { class: "badge warn", text: "ждёт расшифровки" }) : null,
-          !v.mine ? h("span", { class: "badge", text: "общий" }) : null)),
+          !v.mine ? h("span", { class: "badge", text: v.owner_name ? `голос: ${v.owner_name}` : "общий" }) : null)),
       v.description ? h("small", { class: "muted", text: v.description }) : null,
       v.has_sample ? Player(`/api/voices/${v.id}/sample`, v.duration_ms) : null,
       v.mine ? h("details", { class: "more" }, h("summary", { text: "Настройки" }), h("div", { class: "stack" },
@@ -885,19 +884,16 @@ async function viewVoices(main) {
 
   const name = h("input", { placeholder: "Как назвать голос", maxlength: 80 });
   const lang = h("select", {}, LANGS.map(([k, l]) => h("option", { value: k, text: l })));
-  const consent = h("input", { type: "checkbox" });
   const shared = h("input", { type: "checkbox" });
   let blob = null;
 
-  function commonFields(withConsent = true) {
+  function commonFields() {
     return [h("div", { class: "grid2" }, h("div", {}, h("label", { text: "Название" }), name), h("div", {}, h("label", { text: "Язык" }), lang)),
-      withConsent ? h("label", { class: "check" }, consent, "Это мой голос, или человек согласен, чтобы его голос использовали здесь") : null,
       h("label", { class: "check" }, shared, "Доступен другим участникам студии")];
   }
 
   async function upload(file, transcript) {
     if (!name.value.trim()) return toast("Назовите голос", "bad");
-    if (!consent.checked) return toast("Нужно подтверждение согласия", "bad");
     const fd = new FormData();
     fd.append("name", name.value.trim()); fd.append("kind", "sample"); fd.append("language", lang.value);
     fd.append("consent", "true"); fd.append("shared", shared.checked ? "true" : "false");
@@ -905,7 +901,7 @@ async function viewVoices(main) {
     fd.append("file", file, file.name || "sample.wav");
     const r = await api("POST", "/api/voices", undefined, { form: fd });
     toast(r.warning || (r.voice.status === "processing" ? "Голос добавлен — расшифровка образца выполнится на ПК" : "Голос добавлен"));
-    name.value = ""; consent.checked = false; blob = null;
+    name.value = ""; blob = null;
     await loadVoices(); renderList(); renderBody();
   }
 
@@ -953,7 +949,7 @@ async function viewVoices(main) {
       const desc = h("textarea", { rows: 3, placeholder: "Например: молодой женский голос, мягкий и тёплый, говорит неспешно", maxlength: 400 });
       body.append(
         h("p", { class: "muted", text: "Голос без образца: модель создаёт его по описанию. Звучание может меняться от версии к версии." }),
-        h("div", {}, h("label", { text: "Описание голоса" }), desc), ...commonFields(false),
+        h("div", {}, h("label", { text: "Описание голоса" }), desc), ...commonFields(),
         h("div", {}, h("button", { class: "primary", onclick: busy(async () => {
           if (!name.value.trim() || !desc.value.trim()) return toast("Нужны название и описание", "bad");
           const fd = new FormData();
@@ -1022,16 +1018,22 @@ async function viewHistory(main) {
   const list = h("div", { class: "card list" });
   const more = h("button", { text: "Показать ещё" });
   let before = null;
+  let who = "";
+  const whoSel = h("select", { style: "max-width:220px" }, h("option", { value: "", text: "Мои записи" }), h("option", { value: "all", text: "Все участники" }));
+  if (S.me.user.role === "admin") {
+    GET("/api/admin/users", { quiet: true }).then((d) => d.users.filter((u) => u.id !== S.me.user.id).forEach((u) => whoSel.appendChild(h("option", { value: u.id, text: u.display_name })))).catch(() => {});
+    whoSel.addEventListener("change", () => { who = whoSel.value; load(true); });
+  }
   const load = async (reset) => {
     if (reset) { before = null; clear(list); }
-    const d = await GET(`/api/requests?limit=30${before ? `&before=${before}` : ""}`);
+    const d = await GET(`/api/requests?limit=30${before ? `&before=${before}` : ""}${who ? `&user_id=${who}` : ""}`);
     d.requests.forEach((r) => list.appendChild(RequestItem(r)));
     if (d.requests.length) before = d.requests[d.requests.length - 1].id;
     more.classList.toggle("hidden", d.requests.length < 30);
     if (!list.children.length) list.appendChild(h("div", { class: "empty", text: "История пуста" }));
   };
   more.addEventListener("click", busy(() => load(false)));
-  main.append(h("div", { class: "pagehead" }, h("h1", { text: "История" })), list, h("div", { class: "actions" }, more));
+  main.append(h("div", { class: "pagehead" }, h("h1", { text: "История" }), S.me.user.role === "admin" ? whoSel : null), list, h("div", { class: "actions" }, more));
   await load(true);
   return { onState(st, finished) { if (finished.length || st.active.length) load(true); } };
 }
@@ -1130,15 +1132,21 @@ async function viewPeople(main) {
       h("div", { class: "row" },
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: u.codex_enabled, onchange: (e) => PATCH(`/api/admin/users/${u.id}`, { codex_enabled: e.target.checked }) }), "Ассистент (Codex)"),
         u.id !== S.me.user.id ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: u.disabled, onchange: (e) => PATCH(`/api/admin/users/${u.id}`, { disabled: e.target.checked }) }), "Отключить вход") : null,
-        h("button", { class: "small ghost", onclick: busy(async () => { const r = await POST(`/api/admin/users/${u.id}/invite`); showInvite(r.invite, u.display_name); }) }, u.has_password ? "Ссылка для сброса пароля" : "Новая ссылка")))));
+        h("button", { class: "small ghost", onclick: busy(async () => { const r = await POST(`/api/admin/users/${u.id}/invite`); showInvite(r.invite, u.display_name); }) }, u.has_password ? "Ссылка для сброса пароля" : "Новая ссылка"),
+        h("button", { class: "small ghost", onclick: busy(async () => { const p = prompt(`Новый пароль для ${u.display_name} (от 6 символов)`); if (!p) return; await POST(`/api/admin/users/${u.id}/password`, { password: p }); toast("Пароль задан"); load(); }) }, "Задать пароль")))));
   };
   const login = h("input", { placeholder: "логин латиницей", autocapitalize: "none", maxlength: 40 });
   const dname = h("input", { placeholder: "имя", maxlength: 80 });
+  const upass = h("input", { placeholder: "пароль (или пусто — дать ссылку)", maxlength: 200, autocomplete: "off" });
   const storage = h("div", { class: "card stack" });
   const codex = h("div", { class: "card stack" });
   main.append(h("div", { class: "pagehead" }, h("h1", { text: "Люди и сервер" })), users,
-    h("div", { class: "card stack" }, h("h3", { text: "Пригласить" }), h("div", { class: "grid2" }, login, dname),
-      h("div", {}, h("button", { class: "primary", onclick: busy(async () => { const r = await POST("/api/admin/users", { login: login.value.trim(), display_name: dname.value.trim() || login.value.trim() }); showInvite(r.invite, r.user.display_name); login.value = ""; dname.value = ""; load(); }) }, "Создать и получить ссылку"))),
+    h("div", { class: "card stack" }, h("h3", { text: "Добавить человека" }), h("div", { class: "grid2" }, login, dname), upass,
+      h("div", {}, h("button", { class: "primary", onclick: busy(async () => {
+        const r = await POST("/api/admin/users", { login: login.value.trim(), display_name: dname.value.trim() || login.value.trim(), password: upass.value || null });
+        if (r.invite) showInvite(r.invite, r.user.display_name); else { clear(out); toast(`${r.user.display_name}: вход по логину ${r.user.login} и заданному паролю`); }
+        login.value = ""; dname.value = ""; upass.value = ""; load();
+      }) }, "Добавить"))),
     out, storage, codex);
   await load();
   const st = await GET("/api/admin/storage");
@@ -1156,11 +1164,11 @@ async function viewPeople(main) {
 // ---------- account ----------
 async function viewMore(main) {
   const cur = h("input", { type: "password", autocomplete: "current-password" });
-  const nw = h("input", { type: "password", autocomplete: "new-password", minlength: 8 });
+  const nw = h("input", { type: "password", autocomplete: "new-password", minlength: 6 });
   main.append(h("div", { class: "pagehead" }, h("h1", { text: S.me.user.display_name })),
     h("div", { class: "card list" }, [["#/dictionary", "Словарь произношений", "book"], ["#/pc", "Домашний ПК", "pc"], ...(S.me.user.role === "admin" ? [["#/people", "Люди и сервер", "people"]] : [])].map(([href, label, ic]) =>
       h("a", { class: "item row", href, style: "color:inherit" }, icon(ic), h("span", { text: label })))),
-    h("div", { class: "card stack" }, h("h3", { text: "Сменить пароль" }), h("div", { class: "grid2" }, h("div", {}, h("label", { text: "Текущий" }), cur), h("div", {}, h("label", { text: "Новый (от 8 символов)" }), nw)),
+    h("div", { class: "card stack" }, h("h3", { text: "Сменить пароль" }), h("div", { class: "grid2" }, h("div", {}, h("label", { text: "Текущий" }), cur), h("div", {}, h("label", { text: "Новый (от 6 символов)" }), nw)),
       h("div", {}, h("button", { onclick: busy(async () => { await POST("/api/auth/password", { current: cur.value, new: nw.value }); cur.value = ""; nw.value = ""; toast("Пароль изменён"); }) }, "Сменить"))),
     h("div", {}, h("button", { class: "danger", onclick: busy(async () => { await POST("/api/auth/logout"); S.me = null; shell = null; location.hash = "#/login"; }) }, "Выйти")));
 }

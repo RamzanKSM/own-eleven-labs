@@ -148,7 +148,7 @@ class Studio:
     def voice_visible(user: sqlite3.Row, voice: sqlite3.Row | None) -> bool:
         if voice is None or voice["deleted_at"] is not None:
             return False
-        return voice["owner_id"] == user["id"] or bool(voice["shared"])
+        return user["role"] == "admin" or voice["owner_id"] == user["id"] or bool(voice["shared"])
 
     def voice_manifest_entry(self, v: sqlite3.Row) -> dict[str, Any]:
         return {

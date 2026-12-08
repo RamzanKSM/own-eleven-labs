@@ -1,11 +1,11 @@
-# Студия на VPS (`server/`)
+# Лиман · студия голоса (`server/`)
 
-Сайт `https://voice.rmzn.net`: вход по приглашению, голоса, быстрая озвучка, проекты из реплик с версиями и сборкой записи, словарь произношений, история, очередь, состояние домашнего ПК и ассистент на моделях OpenAI через подписку Codex. Синтез выполняет Windows-узел по [контракту](../docs/WORKER_CONTRACT.md).
+Сайт `https://voice.rmzn.net`: вход по паролю или приглашению, голоса, быстрая озвучка, проекты из реплик с версиями и сборкой записи, словарь произношений, история, очередь, состояние домашнего ПК и ассистент на моделях OpenAI через подписку Codex. Синтез выполняет Windows-узел по [контракту](../docs/WORKER_CONTRACT.md).
 
 ## Устройство
 
 ```text
-Браузер ──HTTPS──▶ Caddy ──▶ 127.0.0.1:8795  uvicorn + FastAPI (systemd --user, пользователь claudeui)
+Браузер ──HTTPS──▶ Caddy ──▶ 127.0.0.1:8795  uvicorn + FastAPI (docker compose или systemd --user)
                                     ├─ SQLite (WAL): люди, голоса, проекты, очередь, история
                                     ├─ audio/: образцы, части, версии, сборки (WAV PCM16)
                                     └─ codex app-server (stdio, по запросу; останавливается после 10 мин простоя)
@@ -31,9 +31,46 @@ Windows-узел ──HTTPS──▶ /api/worker/v1  (опрос заданий
 - **Подача и голос по описанию** передаются модели как свободный текст `instruct`: сначала описание голоса, затем подача.
 - **Словарь** применяется к тексту до отправки на ПК. Сначала берутся записи проекта, затем личные записи. Замена идёт целыми словами, без учёта регистра.
 - **Хранение.** Общий лимит 3 ГБ. Пробы и невыбранные версии реплик удаляются через 30 дней, если версия не отмечена звёздочкой. Готовые записи не удаляются.
-- **Образцы голосов.** Главная копия лежит на VPS, ПК держит кэш по sha256. Запись с микрофона браузер сам кодирует в WAV, поэтому работает и без ffmpeg. Загрузка MP3/M4A и скачивание MP3 требуют ffmpeg.
+- **Образцы голосов.** Главная копия лежит на VPS, ПК держит кэш по sha256. Запись с микрофона браузер сам кодирует в WAV, поэтому работает и без ffmpeg. Загрузка MP3/M4A и скачивание MP3 требуют ffmpeg (в Docker-образе он есть).
+- **Администратор** видит все голоса, проекты и записи. В «Истории» есть выбор «Мои записи / Все участники / человек». Чужие проекты открываются только для прослушивания и скачивания.
+- **Защита простая.** Вход по паролю (от 6 символов), cookie сессии на 30 дней, ограничение частоты неудачных входов. ПК входит по своему токену.
 
-## Где что лежит
+## Docker compose (основной способ)
+
+Из корня репозитория:
+
+```sh
+cp .env.example .env        # адрес сайта, логин и пароль первого администратора
+docker compose up -d --build
+docker compose ps           # статус healthy через ~15 с
+curl -s http://127.0.0.1:8795/healthz
+```
+
+- Образ `server/Dockerfile`: Python 3.12, ffmpeg и Codex CLI 0.174.0 с github.com/openai/codex (sha256 сверяется при сборке; только x86_64).
+- Порт публикуется на `127.0.0.1:8795` (`STUDIO_BIND`, `STUDIO_PORT` в `.env`). HTTPS даёт обратный прокси хоста, например блок из `deploy/Caddyfile.voice`.
+- Данные в именованных томах: `studio-data` (база, голоса, записи, 7 ежедневных копий базы) и `codex-home` (вход Codex).
+- Первый запуск создаёт администратора из `STUDIO_ADMIN_LOGIN` / `STUDIO_ADMIN_PASSWORD`, если в базе ещё нет людей. Потом эти переменные ни на что не влияют.
+
+Обычные действия:
+
+```sh
+git pull && docker compose up -d --build                      # обновление
+docker compose logs -f --tail 100 studio                      # журнал
+docker compose exec -it studio codex login --device-auth      # вход в Codex, один раз
+docker compose exec studio python -m tools.manage worker --name home-pc   # токен ПК (или в интерфейсе «ПК»)
+docker compose exec studio python -m tools.manage backup      # внеочередная копия базы
+docker compose down                                           # остановить; тома остаются
+```
+
+Резервная копия томов на хост:
+
+```sh
+docker run --rm -v own-eleven-labs_studio-data:/data -v "$PWD":/out alpine tar czf /out/studio-data.tgz -C /data .
+```
+
+## Без Docker: systemd --user
+
+Так студия сейчас работает на `rmzn.net` под пользователем `claudeui`.
 
 | Путь | Что |
 |---|---|
@@ -45,7 +82,7 @@ Windows-узел ──HTTPS──▶ /api/worker/v1  (опрос заданий
 | `~/.config/own-eleven-labs/env` | настройки, см. `deploy/env.example` |
 | `~/.config/systemd/user/own-eleven-labs.service` | копия `deploy/own-eleven-labs.service` |
 
-## Запуск, остановка, обновление
+Запуск, остановка, обновление:
 
 ```sh
 systemctl --user status own-eleven-labs
@@ -73,9 +110,7 @@ systemctl --user daemon-reload && systemctl --user enable --now own-eleven-labs
 - блок из `deploy/Caddyfile.voice` в Caddyfile;
 - `apt-get install ffmpeg`.
 
-## Люди и ПК
-
-Команды выполняются из `~/.local/share/own-eleven-labs/app/server` с переменными из `~/.config/own-eleven-labs/env`:
+Люди и ПК из командной строки (из `~/.local/share/own-eleven-labs/app/server` с переменными из `~/.config/own-eleven-labs/env`):
 
 ```sh
 set -a; . ~/.config/own-eleven-labs/env; set +a
@@ -85,14 +120,19 @@ $PY -m tools.manage invite --login ramzan                         # новая �
 $PY -m tools.manage worker --name home-pc                         # токен для Windows-узла
 ```
 
-То же самое делается в интерфейсе: «Люди» — приглашения, «ПК» — токены.
+## Люди и ПК в интерфейсе
+
+- «Люди» → «Добавить человека»: логин, имя и пароль. Если пароль не задан, студия даст ссылку-приглашение на 7 дней.
+- «Задать пароль» меняет пароль человеку сразу. «Ссылка для сброса пароля» даёт новую ссылку.
+- «ПК» — токены для Windows-узла. Токен показывается один раз.
 
 ## Codex
 
-Вход в подписку выполняется один раз под пользователем `claudeui`:
+Вход в подписку выполняется один раз:
 
 ```sh
-CODEX_HOME=~/.local/share/own-eleven-labs/codex-home ~/.local/share/own-eleven-labs/bin/codex login --device-auth
+docker compose exec -it studio codex login --device-auth      # в Docker
+CODEX_HOME=~/.local/share/own-eleven-labs/codex-home ~/.local/share/own-eleven-labs/bin/codex login --device-auth   # без Docker
 ```
 
 Откройте показанную ссылку, введите код и подтвердите вход нужным аккаунтом ChatGPT. Перезапуск сервиса не нужен.
@@ -112,7 +152,7 @@ CODEX_HOME=~/.local/share/own-eleven-labs/codex-home ~/.local/share/own-eleven-l
 | «ПК выключен», хотя ПК включён | «ПК» → «Последняя связь». Журнал Windows-узла. Отозван ли токен |
 | Задание висит «в работе» | Аренда истекает через 60 с без heartbeat, задание возвращается в очередь; после трёх попыток оно неудачное |
 | `ffmpeg не установлен` | `which ffmpeg`. Без него работают WAV-образцы и запись с микрофона, но не MP3 |
-| Ассистент «недоступен» | `CODEX_HOME=… codex login status`, журнал сервиса (`studio.codex`) |
+| Ассистент «недоступен» | `docker compose exec studio codex login status` (без Docker: `CODEX_HOME=… codex login status`), журнал (`studio.codex`) |
 | Хранилище заполнено | «Люди и сервер» → «Хранилище» → «Очистить сейчас», затем удалить старые записи |
 
 ## Разработка и тесты

@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -19,17 +20,12 @@ from .codex import CodexService
 from .config import Settings, load_settings
 from .core import Studio
 from .db import Database, init_db
+from .security import hash_password
 
 log = logging.getLogger("studio")
 STATIC = Path(__file__).with_name("static")
 
-SECURITY_HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "same-origin",
-    "X-Frame-Options": "DENY",
-    "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-}
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
 
 
 async def housekeeping(studio: Studio, codex: CodexService) -> None:
@@ -48,12 +44,25 @@ async def housekeeping(studio: Studio, codex: CodexService) -> None:
         await asyncio.sleep(10)
 
 
+def bootstrap_admin(db: Database) -> None:
+    """First start: create the admin from STUDIO_ADMIN_LOGIN / STUDIO_ADMIN_PASSWORD if there are no users yet."""
+    login = os.environ.get("STUDIO_ADMIN_LOGIN", "").strip()
+    password = os.environ.get("STUDIO_ADMIN_PASSWORD", "")
+    if not login or not password or db.one("select 1 from users limit 1"):
+        return
+    name = os.environ.get("STUDIO_ADMIN_NAME", "").strip() or login
+    db.run("insert into users(login,display_name,role,password_hash,created_at) values(?,?, 'admin', ?, ?)",
+           (login, name, hash_password(password), int(time.time())))
+    log.info("created admin %s from the environment", login)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     init_db(settings.db_path)
     db = Database(settings.db_path)
     studio = Studio(settings, db)
     codex = CodexService(settings)
+    bootstrap_admin(db)
     # A restart interrupts any model answer in flight.
     db.run("update codex_messages set status='error', text='Прервано перезапуском сервера, отправьте ещё раз' where status='pending'")
 
@@ -72,16 +81,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.codex = codex
 
     @app.middleware("http")
-    async def guard(request: Request, call_next):
-        path = request.url.path
-        # Browser API calls that change state must carry the studio header: a cross-site form cannot set it.
-        if path.startswith("/api/") and not path.startswith("/api/worker/") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.get("x-studio") != "1":
-                return JSONResponse({"detail": "missing X-Studio header"}, status_code=403)
+    async def headers(request: Request, call_next):
         response: Response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             response.headers.setdefault(k, v)
-        if path.startswith("/api/"):
+        if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 

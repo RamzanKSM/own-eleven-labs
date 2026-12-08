@@ -85,7 +85,7 @@ def invite_info(token: str, db: Database = Depends(database)):
 
 
 class InviteIn(BaseModel):
-    password: str = Field(min_length=8, max_length=200)
+    password: str = Field(min_length=6, max_length=200)
 
 
 @router.post("/auth/invite/{token}")
@@ -101,7 +101,7 @@ def invite_accept(token: str, body: InviteIn, request: Request, response: Respon
 
 class PasswordIn(BaseModel):
     current: str = Field(max_length=200)
-    new: str = Field(min_length=8, max_length=200)
+    new: str = Field(min_length=6, max_length=200)
 
 
 @router.post("/auth/password")
@@ -123,6 +123,7 @@ class NewUserIn(BaseModel):
     login: str
     display_name: str = Field(min_length=1, max_length=80)
     role: str = "member"
+    password: str | None = Field(None, max_length=200)
 
 
 @router.post("/admin/users")
@@ -133,9 +134,27 @@ def create_user(body: NewUserIn, request: Request, _: sqlite3.Row = Depends(admi
         raise HTTPException(400, "Неизвестная роль")
     if db.one("select 1 from users where login=?", (body.login,)):
         raise HTTPException(409, "Такой логин уже есть")
-    uid = db.run("insert into users(login,display_name,role,created_at) values(?,?,?,?)", (body.login, body.display_name.strip(), body.role, now()))
-    return {"user": public_user(db.one("select * from users where id=?", (uid,))),
-            "invite": make_invite(db, request.app.state.settings.base_url, uid)}
+    if body.password and len(body.password) < 6:
+        raise HTTPException(400, "Пароль: не меньше 6 символов")
+    pw_hash = hash_password(body.password) if body.password else None
+    uid = db.run("insert into users(login,display_name,role,password_hash,created_at) values(?,?,?,?,?)",
+                 (body.login, body.display_name.strip(), body.role, pw_hash, now()))
+    user = public_user(db.one("select * from users where id=?", (uid,)))
+    if pw_hash:
+        return {"user": user, "invite": None}
+    return {"user": user, "invite": make_invite(db, request.app.state.settings.base_url, uid)}
+
+
+class SetPasswordIn(BaseModel):
+    password: str = Field(min_length=6, max_length=200)
+
+
+@router.post("/admin/users/{user_id}/password")
+def set_password(user_id: int, body: SetPasswordIn, _: sqlite3.Row = Depends(admin_user), db: Database = Depends(database)):
+    if db.one("select 1 from users where id=?", (user_id,)) is None:
+        raise HTTPException(404, "Нет такого пользователя")
+    db.run("update users set password_hash=? where id=?", (hash_password(body.password), user_id))
+    return {"ok": True}
 
 
 @router.post("/admin/users/{user_id}/invite")

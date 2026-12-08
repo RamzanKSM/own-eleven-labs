@@ -275,3 +275,17 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 .mood:focus-within .chips { display: flex; }
 .line-card .actions .grow { display: none; }
 @media (min-width: 640px) { .line-card .actions .grow { display: block; } }
+.brand { display: inline-flex; align-items: baseline; gap: 8px; }
+.brand-sub { font-family: var(--sans); font-size: 0.75rem; color: var(--muted); letter-spacing: 0.04em; }
+@media (max-width: 420px) { .brand-sub { display: none; } }
+/* Her name, written in warm evening light. */
+.liman {
+  font-size: 2.6rem !important; font-weight: 500; letter-spacing: 0.04em;
+  background: linear-gradient(120deg, var(--rose), var(--amber) 70%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: 0 0 28px rgba(247, 180, 130, 0.25);
+}
+.brand .liman-mark {
+  background: linear-gradient(120deg, var(--rose), var(--amber) 80%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}

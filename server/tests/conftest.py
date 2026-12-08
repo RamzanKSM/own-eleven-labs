@@ -33,7 +33,7 @@ def wav_bytes(seconds: float = 1.0, rate: int = 48000, freq: float = 440.0) -> b
 
 
 class Api:
-    """Browser-side client: sends the X-Studio header like the real page."""
+    """Browser-side client with its own session cookie."""
 
     def __init__(self, client: TestClient):
         self.c = client
@@ -42,13 +42,13 @@ class Api:
         return self.c.get(url, **kw)
 
     def post(self, url, **kw):
-        return self.c.post(url, headers={"X-Studio": "1"}, **kw)
+        return self.c.post(url, **kw)
 
     def patch(self, url, **kw):
-        return self.c.patch(url, headers={"X-Studio": "1"}, **kw)
+        return self.c.patch(url, **kw)
 
     def delete(self, url, **kw):
-        return self.c.delete(url, headers={"X-Studio": "1"}, **kw)
+        return self.c.delete(url, **kw)
 
 
 class Worker:

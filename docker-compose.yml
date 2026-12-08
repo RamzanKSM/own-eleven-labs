@@ -1,0 +1,27 @@
+# Лиман · студия голоса.
+#   cp .env.example .env   # set the admin login/password and the address
+#   docker compose up -d --build
+# The site listens on 127.0.0.1:8795; put a reverse proxy with HTTPS in front (see server/deploy/Caddyfile.voice).
+name: own-eleven-labs
+
+services:
+  studio:
+    build: ./server
+    image: own-eleven-labs-studio:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-8795}:8795"
+    volumes:
+      - studio-data:/data          # database, voices, takes, renders, daily backups
+      - codex-home:/codex-home     # the Codex login (auth.json); never commit it
+    mem_limit: 700m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  studio-data:
+  codex-home:

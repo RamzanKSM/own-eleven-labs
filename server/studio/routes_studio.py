@@ -106,9 +106,10 @@ def _voice_for(s: Studio, user: sqlite3.Row, voice_id: int, own: bool = False) -
 
 @router.get("/voices")
 def list_voices(user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio)):
-    rows = s.db.all("select * from voices where deleted_at is null and (owner_id=? or shared=1) order by owner_id!=?, name collate nocase",
-                    (user["id"], user["id"]))
-    return {"voices": [voice_view(v, user) for v in rows]}
+    rows = s.db.all("select v.*, u.display_name owner_name from voices v left join users u on u.id=v.owner_id"
+                    " where v.deleted_at is null and (? or v.owner_id=? or v.shared=1) order by v.owner_id!=?, v.name collate nocase",
+                    (1 if user["role"] == "admin" else 0, user["id"], user["id"]))
+    return {"voices": [dict(voice_view(v, user), owner_name=v["owner_name"]) for v in rows]}
 
 
 @router.post("/voices")
@@ -133,8 +134,6 @@ async def create_voice(
         vid = s.db.run("insert into voices(owner_id,kind,name,language,description,shared,consent,status,created_at) values(?,?,?,?,?,?,1,'ready',?)",
                        (user["id"], "design", name.strip(), language, description.strip()[:400], int(shared), now()))
         return {"voice": voice_view(s.db.one("select * from voices where id=?", (vid,)), user)}
-    if not consent:
-        raise HTTPException(400, "Подтвердите, что это ваш голос или у вас есть согласие этого человека")
     if file is None:
         raise HTTPException(400, "Добавьте запись образца")
     try:
@@ -257,9 +256,18 @@ def synth(body: SynthIn, user: sqlite3.Row = Depends(current_user), s: Studio = 
 
 @router.get("/requests")
 def history(before: int | None = Query(None), limit: int = Query(30, le=100), purpose: str | None = None,
+            user_id: str | None = Query(None, description="admin only: a user id or 'all'"),
             user: sqlite3.Row = Depends(current_user), s: Studio = Depends(studio)):
-    sql = "select * from synth_requests where user_id=?"
-    args: list[Any] = [user["id"]]
+    sql = "select * from synth_requests where 1=1"
+    args: list[Any] = []
+    if user["role"] == "admin" and user_id == "all":
+        pass
+    elif user["role"] == "admin" and user_id and user_id.isdigit():
+        sql += " and user_id=?"
+        args.append(int(user_id))
+    else:
+        sql += " and user_id=?"
+        args.append(user["id"])
     if before:
         sql += " and id<?"
         args.append(before)
@@ -273,11 +281,14 @@ def history(before: int | None = Query(None), limit: int = Query(30, le=100), pu
         for t in s.db.all(f"select * from takes where id in ({','.join('?' * len(ids))})", tuple(ids)):
             takes[t["id"]] = take_view(t)
     voices = {v["id"]: v["name"] for v in s.db.all("select id, name from voices")}
+    people = {u["id"]: u["display_name"] for u in s.db.all("select id, display_name from users")}
     out = []
     for r in rows:
         d = request_view(s, r)
         d["take"] = takes.get(r["take_id"])
         d["voice_name"] = voices.get(r["voice_id"])
+        d["user_id"] = r["user_id"]
+        d["user_name"] = people.get(r["user_id"])
         out.append(d)
     return {"requests": out}
 
@@ -315,7 +326,7 @@ def take_view(t: sqlite3.Row | None) -> dict[str, Any] | None:
 def can_access_take(s: Studio, user: sqlite3.Row, t: sqlite3.Row | None) -> bool:
     if t is None or t["deleted_at"] is not None:
         return False
-    if t["user_id"] == user["id"]:
+    if t["user_id"] == user["id"] or user["role"] == "admin":
         return True
     if t["project_id"]:
         from .routes_projects import project_role

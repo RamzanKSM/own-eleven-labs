@@ -12,11 +12,10 @@ from conftest import WORKER_TOKEN, Worker, login, wav_bytes
 from studio.db import now
 
 
-def test_browser_writes_need_header_and_session(client: TestClient):
-    assert client.post("/api/auth/login", json={"login": "admin", "password": "x"}).status_code == 403
+def test_writes_need_session(client: TestClient):
+    assert client.post("/api/synth", json={"text": "x", "voice_id": 1}).status_code == 401
     api = login(client)
     assert api.get("/api/me").json()["user"]["login"] == "admin"
-    assert client.post("/api/synth", json={"text": "x", "voice_id": 1}).status_code == 403
 
 
 def test_wrong_password_and_worker_token(client: TestClient):
@@ -127,7 +126,7 @@ def test_retryable_failure_and_bad_upload(admin, worker, design_voice):
 
 def test_sample_voice_manifest_and_transcript(admin, worker, client):
     sample = wav_bytes(4.0)
-    r = admin.post("/api/voices", data={"name": "Мой голос", "kind": "sample", "consent": "true"}, files={"file": ("me.wav", sample, "audio/wav")})
+    r = admin.post("/api/voices", data={"name": "Мой голос", "kind": "sample"}, files={"file": ("me.wav", sample, "audio/wav")})
     assert r.status_code == 200, r.text
     voice = r.json()["voice"]
     assert voice["status"] == "processing"
@@ -155,12 +154,12 @@ def test_sample_voice_manifest_and_transcript(admin, worker, client):
     assert client.get("/api/worker/v1/voices", headers=worker.h).json()["voices"] == []
 
 
-def test_sample_needs_consent_and_wav_without_ffmpeg(admin):
-    assert admin.post("/api/voices", data={"name": "x", "kind": "sample"}, files={"file": ("a.wav", wav_bytes(3), "audio/wav")}).status_code == 400
-    r = admin.post("/api/voices", data={"name": "x", "kind": "sample", "consent": "true"}, files={"file": ("a.m4a", b"\x00" * 1000, "audio/mp4")})
+def test_sample_needs_wav_without_ffmpeg(admin):
+    r = admin.post("/api/voices", data={"name": "x", "kind": "sample"}, files={"file": ("a.m4a", b"\x00" * 1000, "audio/mp4")})
     assert r.status_code == 400 and "WAV" in r.json()["detail"]
-    r = admin.post("/api/voices", data={"name": "x", "kind": "sample", "consent": "true"}, files={"file": ("a.wav", wav_bytes(1), "audio/wav")})
+    r = admin.post("/api/voices", data={"name": "x", "kind": "sample"}, files={"file": ("a.wav", wav_bytes(1), "audio/wav")})
     assert r.status_code == 400 and "короче" in r.json()["detail"]
+    assert admin.post("/api/voices", data={"name": "x", "kind": "sample"}, files={"file": ("a.wav", wav_bytes(3), "audio/wav")}).status_code == 200
 
 
 def test_pc_status(admin, worker):
