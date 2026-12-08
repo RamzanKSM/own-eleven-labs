@@ -202,3 +202,17 @@ def test_worker_token_from_admin(client, admin):
     wid = [w for w in admin.get("/api/admin/workers").json()["workers"] if w["name"] == "home-pc"][0]["id"]
     admin.delete(f"/api/admin/workers/{wid}")
     assert Worker(client, token).status().status_code == 401
+
+
+def test_sample_voice_mood_drops_transcript(admin, worker):
+    """With its transcript VoxCPM2 runs Hi-Fi cloning and reads "(mood)" aloud; a mood goes without it."""
+    voice = admin.post("/api/voices", data={"name": "Мой", "kind": "sample", "transcript": "Вечер был тихим."},
+                       files={"file": ("me.wav", wav_bytes(3), "audio/wav")}).json()["voice"]
+    cases = [("тепло и сказочно", "тепло и сказочно", None), (None, None, "Вечер был тихим."), ("Нейтрально", None, "Вечер был тихим.")]
+    for mood, instruct, transcript in cases:
+        assert admin.post("/api/synth", json={"text": "Жил-был программист.", "voice_id": voice["id"], "mood": mood}).status_code == 200
+        job = worker.lease()
+        assert job["payload"]["instruct"] == instruct
+        assert job["payload"]["voice"]["transcript"] == transcript
+        assert job["payload"]["voice"]["sample"]["sha256"]
+        worker.result(job)

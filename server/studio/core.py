@@ -81,13 +81,17 @@ def clean_params(params: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
+NEUTRAL_MOODS = {"нейтрально", "нейтральная", "обычно", "без подачи"}
+
+
 def compose_instruct(voice: sqlite3.Row, mood: str | None) -> str | None:
     """Free-text instruct for VoxCPM2: a described voice first, then the delivery the user asked for."""
     parts = []
     if voice["kind"] == "design" and (voice["description"] or "").strip():
         parts.append(voice["description"].strip().rstrip("."))
-    if mood and mood.strip():
-        parts.append(mood.strip().rstrip("."))
+    mood = (mood or "").strip().rstrip(".")
+    if mood and mood.casefold() not in NEUTRAL_MOODS:
+        parts.append(mood)
     return "; ".join(parts)[:500] or None
 
 
@@ -218,6 +222,10 @@ class Studio:
                 (user["id"], purpose, project_id, line_id, text, final, voice["id"], mood, json.dumps(params, ensure_ascii=False), priority, len(chunks), t))
             request_id = cur.lastrowid
             voice_payload = self.voice_payload(voice)
+            if voice["kind"] == "sample" and instruct:
+                # With the sample's transcript VoxCPM2 switches to Hi-Fi cloning, ignores the instruction
+                # and speaks the "(instruct)" prefix aloud. A delivery needs plain cloning from the audio.
+                voice_payload = {**voice_payload, "transcript": None}
             for i, chunk in enumerate(chunks):
                 payload = {
                     "text": chunk,

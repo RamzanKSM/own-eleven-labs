@@ -127,7 +127,7 @@
     "voice_id": 3,
     "kind": "sample",
     "language": "ru",
-    "transcript": "Точная расшифровка образца",
+    "transcript": null,
     "sample": {"sha256": "9a0e…", "bytes": 998444, "format": "wav", "url": "/api/worker/v1/voices/3/sample?sha256=9a0e…"}
   },
   "params": {"seed": 184467, "guidance_scale": 2.0, "num_step": 10},
@@ -136,6 +136,13 @@
   "request": {"request_id": 55, "chunk_index": 0, "chunk_count": 3, "purpose": "line"}
 }
 ```
+
+Голос-образец VPS передаёт в одном из двух режимов VoxCPM2:
+
+- **подача не задана** — `instruct` пуст, `voice.transcript` есть: точное клонирование (Hi-Fi) по образцу и его расшифровке;
+- **подача задана** — `instruct` есть, `voice.transcript` равен `null`: клонирование по звуку образца с управлением подачей.
+
+Вместе их не передаём. С расшифровкой VoxCPM2 игнорирует инструкцию, а префикс `(instruct)` в тексте произносит вслух. Проверено владельцем 8 декабря 2026 года.
 
 Голос по описанию передаётся так: `"voice": {"voice_id": 7, "kind": "design", "language": "ru", "description": "низкий мужской голос"}`. Для него VPS уже включил описание в начало `instruct`.
 
