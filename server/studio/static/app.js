@@ -1065,12 +1065,20 @@ async function viewHistory(main) {
   const list = h("div", { class: "card list" });
   const more = h("button", { text: "Показать ещё" });
   let before = null;
-  let who = "";
-  const whoSel = h("select", { style: "max-width:220px" }, h("option", { value: "", text: "Мои записи" }), h("option", { value: "all", text: "Все участники" }));
-  if (S.me.user.role === "admin") {
-    GET("/api/admin/users", { quiet: true }).then((d) => d.users.filter((u) => u.id !== S.me.user.id).forEach((u) => whoSel.appendChild(h("option", { value: u.id, text: u.display_name })))).catch(() => {});
-    whoSel.addEventListener("change", () => { who = whoSel.value; load(true); });
+  const isAdmin = S.me.user.role === "admin";
+  // The admin sees everyone's records by default; the choice is remembered.
+  let who = isAdmin ? (localStorage.getItem("oel.historyWho") ?? "all") : "";
+  const whoSel = h("select", { style: "max-width:220px" }, h("option", { value: "all", text: "Все участники" }), h("option", { value: "", text: "Мои записи" }));
+  if (isAdmin) {
+    whoSel.value = who === "" || who === "all" ? who : "all";
+    GET("/api/admin/users", { quiet: true }).then((d) => {
+      d.users.filter((u) => u.id !== S.me.user.id).forEach((u) => whoSel.appendChild(h("option", { value: String(u.id), text: u.display_name })));
+      if (who !== "" && who !== "all") { whoSel.value = who; if (whoSel.value !== who) whoSel.value = "all"; }
+      if (whoSel.value !== who) { who = whoSel.value; load(true); }
+    }).catch(() => {});
+    whoSel.addEventListener("change", () => { who = whoSel.value; localStorage.setItem("oel.historyWho", who); load(true); });
   }
+  let queueSig = null;
   const load = async (reset) => {
     if (reset) { before = null; clear(list); }
     const d = await GET(`/api/requests?limit=30${before ? `&before=${before}` : ""}${who ? `&user_id=${who}` : ""}`);
@@ -1082,7 +1090,15 @@ async function viewHistory(main) {
   more.addEventListener("click", busy(() => load(false)));
   main.append(h("div", { class: "pagehead" }, h("h1", { text: "История" }), S.me.user.role === "admin" ? whoSel : null), list, h("div", { class: "actions" }, more));
   await load(true);
-  return { onState(st, finished) { if (finished.length || st.active.length) load(true); } };
+  return {
+    onState(st, finished) {
+      // Other people's work shows up through the shared queue: reload when it moves.
+      const sig = who ? `${st.pc.queued_jobs}:${st.pc.running_jobs}` : null;
+      const moved = sig !== null && queueSig !== null && sig !== queueSig;
+      queueSig = sig;
+      if (finished.length || st.active.length || moved) load(true);
+    },
+  };
 }
 
 // ---------- dictionary ----------
